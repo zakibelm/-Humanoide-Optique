@@ -27,7 +27,7 @@ export interface VoiceTurnRequest extends RequestContext {
   readonly audio: AsyncIterable<AudioFrame>;
   /** Configured per agent outside core (AgentConfig). */
   readonly modelId: string;
-  /** voiceProfileId from the persona configuration. */
+  /** id of a Z12 Voice VoiceProfile (src/voice/z12/profile.ts) registered in VoiceRegistry. */
   readonly voiceProfileId: string;
   readonly systemPrompt?: string;
 }

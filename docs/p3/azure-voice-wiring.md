@@ -2,13 +2,15 @@
 
 Date : 2026-12-11
 Référence : docs/handoff/HANDOFF_v1.6_DRAFT_2026-12-11.md (alignement sur Z12 Voice v1.4).
+Mise à jour 2026-12-11 (PR #4) : la configuration voix suit maintenant exactement le schéma fusionné de Z12 Voice, voir `voice-schema-sync.md`.
+
 Statut : code et tests livrés. Aucun appel Azure réel exécuté. Provider A reste provisoire ; ce câblage ne remplace ni la qualification (panel de 50 enregistrements) ni la preuve TTFA.
 
 ## Ce qui est ajouté
 
 | Élément | Fichier | Rôle |
 |---|---|---|
-| Configuration voix partagée | `src/voice/voice-profile.ts` | Voix modèles par défaut (fr-CA, en-CA, ar-MA), voix clonée en option avec consentement enregistré obligatoire, `VoiceRegistry` (changer de voix = changer le `voiceProfileId` de la persona). |
+| Configuration voix partagée | `src/voice/z12/` + `src/voice/voice-profile.ts` | Schéma et catalogue copiés de Z12 Voice (source de vérité, voir `voice-schema-sync.md`). Règles propres à l'humanoïde : TTS en magasin sur Azure seulement, clonage désactivé par défaut (`ENABLE_VOICE_CLONING`), voix par défaut toujours un `template`. |
 | Config Azure | `src/providers/azure/azure-config.ts` | Clé et région lues dans l'environnement seulement (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`). Région canadienne obligatoire (`canadacentral`, `canadaeast`). La clé n'est ni sérialisée ni incluse dans les erreurs. |
 | Adaptateur TTS | `src/providers/azure/azure-tts-provider.ts` | `TTSProvider` Azure Neural TTS (REST, corps de réponse en flux, PCM 16 kHz mono). Découpage par phrase pour lancer la synthèse avant la fin du texte. Voix clonée : point de terminaison Custom Voice, Canada Central seulement, refus avant tout appel réseau sans consentement. |
 | Adaptateur STT | `src/providers/azure/azure-stt-provider.ts` | `STTProvider` Azure (REST audio court, ≤ 60 s, fr-CA / en-CA / ar-MA). Limite : un seul résultat final, pas de résultats partiels ; le vrai streaming (WebSocket) relève de M5 et remplacera cet adaptateur sans toucher au cœur. |

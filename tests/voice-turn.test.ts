@@ -10,7 +10,7 @@ import type { AudioSink } from '../src/contracts/audio-sink.ts';
 import { P0_BLOCK_RESPONSE } from '../src/guards/p0-scope-guard.ts';
 import { runVoiceTurn } from '../src/pipeline/voice-turn.ts';
 
-const base = { traceId: 't', sessionId: 's', requestId: 'r', locale: 'fr-CA', modelId: 'configured-model', voiceProfileId: 'fr-ca-female-1' };
+const base = { traceId: 't', sessionId: 's', requestId: 'r', locale: 'fr-CA', modelId: 'configured-model', voiceProfileId: 'azure:fr-CA-SylvieNeural' };
 async function* mic(): AsyncIterable<AudioFrame> { yield { data: new Uint8Array(2), mimeType: 'audio/pcm', sampleRateHz: 16000, channels: 1 }; }
 
 function harness(transcript: string, answer: string) {
@@ -29,7 +29,7 @@ function harness(transcript: string, answer: string) {
   const tts: TTSProvider = {
     async *synthesize(request: TTSRequest) {
       order.push('tts');
-      assert.equal(request.voiceId, 'fr-ca-female-1');
+      assert.equal(request.voiceId, 'azure:fr-CA-SylvieNeural');
       spoken.push((await Array.fromAsync(request.text)).join(''));
       yield { data: new Uint8Array(4), mimeType: 'audio/pcm', sampleRateHz: 16000, channels: 1 };
     }

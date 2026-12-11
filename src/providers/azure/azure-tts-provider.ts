@@ -1,14 +1,15 @@
 /**
  * Azure Neural TTS adapter behind TTSProvider (REST, streaming response body).
- * - voiceId in the request is a voiceProfileId, resolved through the shared
- *   VoiceRegistry: template voice by default, cloned voice only with recorded consent.
+ * - voiceId in the request is a voice profile id (Z12 Voice schema), resolved
+ *   through VoiceRegistry: template voice by default, cloned voice only with
+ *   ENABLE_VOICE_CLONING and a valid recorded consent.
  * - Incoming text is split into sentences so the first sentence can be
  *   synthesised while later text is still arriving (TTFA lever, handoff §19).
  * - Output: raw 16 kHz 16-bit mono PCM, the format HeyGen/playback receive.
  */
 import type { AudioFrame } from '../../contracts/common.ts';
 import type { TTSProvider, TTSRequest } from '../../contracts/tts-provider.ts';
-import type { ResolvedVoice } from '../../voice/voice-profile.ts';
+import type { Prosody, VoiceProfile } from '../../voice/voice-profile.ts';
 import { VoiceRegistry } from '../../voice/voice-profile.ts';
 import type { AzureSpeechConfig, FetchLike } from './azure-config.ts';
 import { AzureProviderError, CUSTOM_VOICE_REGIONS, errorForStatus } from './azure-config.ts';
@@ -26,19 +27,27 @@ export function escapeXml(text: string): string {
     .replace(/'/gu, '&apos;');
 }
 
-export function buildSsml(text: string, voice: ResolvedVoice): string {
-  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${voice.locale}">` +
-    `<voice name="${escapeXml(voice.providerVoiceName)}">${escapeXml(text)}</voice></speak>`;
+const pct = (value: number | undefined) => value === undefined ? undefined : `${Math.round((value - 1) * 100)}%`;
+
+/** Same SSML shape as Z12 Voice (backend/voice/azure-tts.ts), prosody included. */
+export function buildSsml(text: string, locale: string, voiceName: string, prosody?: Prosody): string {
+  const body = escapeXml(text);
+  const rate = pct(prosody?.rate);
+  const pitch = pct(prosody?.pitch);
+  const attrs = [rate && `rate="${rate}"`, pitch && `pitch="${pitch}"`].filter(Boolean).join(' ');
+  const inner = attrs ? `<prosody ${attrs}>${body}</prosody>` : body;
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${escapeXml(locale)}">` +
+    `<voice name="${escapeXml(voiceName)}">${inner}</voice></speak>`;
 }
 
-export function ttsEndpoint(config: AzureSpeechConfig, voice: ResolvedVoice): string {
-  if (voice.deploymentId === undefined) {
+export function ttsEndpoint(config: AzureSpeechConfig, profile: VoiceProfile): string {
+  if (profile.kind !== 'cloned') {
     return `https://${config.region}.tts.speech.microsoft.com/cognitiveservices/v1`;
   }
   if (!CUSTOM_VOICE_REGIONS.includes(config.region)) {
     throw new AzureProviderError('AZURE_TTS_CUSTOM_VOICE_REGION_UNSUPPORTED', false);
   }
-  return `https://${config.region}.voice.speech.microsoft.com/cognitiveservices/v1?deploymentId=${encodeURIComponent(voice.deploymentId)}`;
+  return `https://${config.region}.voice.speech.microsoft.com/cognitiveservices/v1?deploymentId=${encodeURIComponent(profile.deploymentId)}`;
 }
 
 /** Yields complete sentences as soon as they are available, then the remainder. */
@@ -67,7 +76,7 @@ export async function* segmentSentences(text: AsyncIterable<string>): AsyncItera
 
 export interface AzureTTSProviderOptions {
   readonly config: AzureSpeechConfig;
-  readonly voices?: VoiceRegistry;
+  readonly voices: VoiceRegistry;
   readonly fetch?: FetchLike;
 }
 
@@ -78,7 +87,7 @@ export class AzureTTSProvider implements TTSProvider {
 
   constructor(options: AzureTTSProviderOptions) {
     this.#config = options.config;
-    this.#voices = options.voices ?? new VoiceRegistry();
+    this.#voices = options.voices;
     this.#fetch = options.fetch ?? (globalThis.fetch as unknown as FetchLike);
   }
 
@@ -99,7 +108,7 @@ export class AzureTTSProvider implements TTSProvider {
             'X-Microsoft-OutputFormat': AZURE_TTS_OUTPUT_FORMAT,
             'User-Agent': 'humanoide-optique'
           },
-          body: buildSsml(sentence, voice),
+          body: buildSsml(sentence, voice.locale, voice.providerVoiceId, voice.prosody),
           signal: request.signal
         });
       } catch (error) {
