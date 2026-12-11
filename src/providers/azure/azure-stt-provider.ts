@@ -2,7 +2,7 @@
  * Azure Speech-to-text adapter behind STTProvider (REST, short audio).
  * Limitation, documented: the REST short-audio API is not real-time streaming.
  * The adapter consumes the progressive frames, sends one utterance (max 60 s)
- * and yields a single final transcript. True streaming (partials over
+ * and yields a single final transcript (fr-CA, en-CA, en-US, ar-MA, ar-SA, ar-AE). True streaming (partials over
  * WebSocket) belongs to M5 and can replace this adapter without touching core.
  */
 import type { AudioFrame } from '../../contracts/common.ts';
@@ -10,7 +10,8 @@ import type { STTProvider, STTRequest, TranscriptEvent } from '../../contracts/s
 import type { AzureSpeechConfig, FetchLike } from './azure-config.ts';
 import { AzureProviderError, errorForStatus } from './azure-config.ts';
 
-export const STT_LOCALES = ['fr-CA', 'en-CA', 'ar-MA'] as const;
+/** Market locales plus every locale of the Z12 Voice template catalog. */
+export const STT_LOCALES = ['fr-CA', 'en-CA', 'en-US', 'ar-MA', 'ar-SA', 'ar-AE'] as const;
 const SAMPLE_RATE_HZ = 16_000;
 const MAX_UTTERANCE_MS = 60_000;
 const MAX_PCM_BYTES = (SAMPLE_RATE_HZ * 2 * MAX_UTTERANCE_MS) / 1000;

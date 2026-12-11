@@ -5,7 +5,15 @@ import type { FetchLike } from '../src/providers/azure/azure-config.ts';
 import { loadAzureSpeechConfig } from '../src/providers/azure/azure-config.ts';
 import { AzureTTSProvider, buildSsml, segmentSentences } from '../src/providers/azure/azure-tts-provider.ts';
 import { AzureSTTProvider, pcmToWav } from '../src/providers/azure/azure-stt-provider.ts';
-import { DEFAULT_TEMPLATE_VOICES, VoiceRegistry } from '../src/voice/voice-profile.ts';
+import type { ClonedVoiceProfile } from '../src/voice/voice-profile.ts';
+import { VoiceRegistry } from '../src/voice/voice-profile.ts';
+
+const voices = () => new VoiceRegistry({ assistantName: 'Léa' });
+const clone: ClonedVoiceProfile = {
+  id: 'clone-1', assistantName: 'Léa', locale: 'fr-CA', kind: 'cloned', provider: 'azure', providerVoiceId: 'StoreVoiceNeural',
+  deploymentId: 'dep-1',
+  consent: { subjectName: 'Employée A', recordedAt: '2026-12-10T00:00:00Z', evidenceRef: 'consents/a.json', collectedBy: 'Zaki', scope: 'voice-clone' }
+};
 
 const KEY = 'test-key-never-printed';
 const env = { AZURE_SPEECH_KEY: KEY, AZURE_SPEECH_REGION: 'canadacentral' };
@@ -43,15 +51,16 @@ test('sentences are released as soon as they are complete', async () => {
 });
 
 test('SSML escapes text so it cannot inject markup', () => {
-  const ssml = buildSsml('<break/> & "x"', { voiceProfileId: 'v', locale: 'fr-CA', providerVoiceName: 'fr-CA-SylvieNeural' });
+  const ssml = buildSsml('<break/> & "x"', 'fr-CA', 'fr-CA-SylvieNeural');
   assert.ok(ssml.includes('&lt;break/&gt; &amp; &quot;x&quot;'));
   assert.ok(ssml.includes('xml:lang="fr-CA"'));
+  assert.ok(buildSsml('a', 'fr-CA', 'fr-CA-SylvieNeural', { rate: 0.94, pitch: 0.96 }).includes('<prosody rate="-6%" pitch="-4%">a</prosody>'));
 });
 
 test('TTS uses the template voice endpoint and streams PCM frames per sentence', async () => {
   const { fetch, calls } = fakeFetch(() => new Response(new Uint8Array([1, 2, 3, 4])));
-  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch });
-  const frames = await Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour. ', 'Bienvenue.'), voiceId: 'fr-ca-female-1' }));
+  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: voices() });
+  const frames = await Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour. ', 'Bienvenue.'), voiceId: 'azure:fr-CA-SylvieNeural' }));
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'https://canadacentral.tts.speech.microsoft.com/cognitiveservices/v1');
   assert.equal(calls[0].headers['X-Microsoft-OutputFormat'], 'raw-16khz-16bit-mono-pcm');
@@ -61,36 +70,30 @@ test('TTS uses the template voice endpoint and streams PCM frames per sentence',
   assert.ok(frames.every(f => f.mimeType === 'audio/pcm' && f.sampleRateHz === 16000 && f.channels === 1));
 });
 
-test('TTS refuses a cloned voice without consent before any network call', async () => {
+test('TTS refuses a clone without consent, or with cloning off, before any network call', async () => {
   const { fetch, calls } = fakeFetch(() => new Response(new Uint8Array([1])));
-  const voices = new VoiceRegistry([...DEFAULT_TEMPLATE_VOICES, {
-    kind: 'cloned', voiceProfileId: 'clone-1', locale: 'fr-CA', providerVoiceName: 'StoreVoiceNeural',
-    deploymentId: 'dep-1', consent: { recorded: false, consentRecordId: '', recordedAt: '' }
-  }]);
-  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices });
-  await assert.rejects(Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'clone-1' })), /VOICE_CLONE_CONSENT_MISSING/);
+  const noConsent = { ...clone, consent: { ...clone.consent, evidenceRef: '' } };
+  const on = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: new VoiceRegistry({ assistantName: 'Léa', profiles: [noConsent], cloningEnabled: true }) });
+  await assert.rejects(Array.fromAsync(on.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'clone-1' })), /VOICE_CLONE_REFUSED/);
+  const off = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: new VoiceRegistry({ assistantName: 'Léa', profiles: [clone] }) });
+  await assert.rejects(Array.fromAsync(off.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'clone-1' })), /VOICE_CLONE_REFUSED/);
   assert.equal(calls.length, 0);
 });
 
 test('TTS sends a consented clone to the custom voice endpoint, Canada Central only', async () => {
-  const clone = {
-    kind: 'cloned' as const, voiceProfileId: 'clone-1', locale: 'fr-CA' as const, providerVoiceName: 'StoreVoiceNeural',
-    deploymentId: 'dep-1', consent: { recorded: true, consentRecordId: 'c-1', recordedAt: '2026-12-11T00:00:00Z' }
-  };
+  const registry = () => new VoiceRegistry({ assistantName: 'Léa', profiles: [clone], cloningEnabled: true });
   const { fetch, calls } = fakeFetch(() => new Response(new Uint8Array([9])));
-  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: new VoiceRegistry([clone]) });
+  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: registry() });
   await Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'clone-1' }));
   assert.equal(calls[0].url, 'https://canadacentral.voice.speech.microsoft.com/cognitiveservices/v1?deploymentId=dep-1');
-  const east = new AzureTTSProvider({
-    config: loadAzureSpeechConfig({ ...env, AZURE_SPEECH_REGION: 'canadaeast' }), fetch, voices: new VoiceRegistry([clone])
-  });
+  const east = new AzureTTSProvider({ config: loadAzureSpeechConfig({ ...env, AZURE_SPEECH_REGION: 'canadaeast' }), fetch, voices: registry() });
   await assert.rejects(Array.fromAsync(east.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'clone-1' })), /CUSTOM_VOICE_REGION_UNSUPPORTED/);
 });
 
 test('TTS errors carry a code and never the key or the response body', async () => {
   const { fetch } = fakeFetch(() => new Response(`secret-body ${KEY}`, { status: 401 }));
-  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch });
-  await assert.rejects(Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'fr-ca-female-1' })), (error: Error) => {
+  const tts = new AzureTTSProvider({ config: loadAzureSpeechConfig(env), fetch, voices: voices() });
+  await assert.rejects(Array.fromAsync(tts.synthesize({ ...context, text: textChunks('Bonjour.'), voiceId: 'azure:fr-CA-SylvieNeural' })), (error: Error) => {
     assert.match(error.message, /AZURE_TTS_UNAUTHORIZED/);
     assert.ok(!error.message.includes(KEY) && !error.message.includes('secret-body'));
     return true;
@@ -112,7 +115,7 @@ test('STT rejects unsupported audio and locales, and maps no-match to an empty f
   const { fetch } = fakeFetch(() => Response.json({ RecognitionStatus: 'NoMatch' }));
   const stt = new AzureSTTProvider({ config: loadAzureSpeechConfig(env), fetch });
   assert.deepEqual(await Array.fromAsync(stt.transcribe({ ...context, audio: pcmFrames(320) })), [{ kind: 'final', text: '' }]);
-  await assert.rejects(Array.fromAsync(stt.transcribe({ ...context, locale: 'en-US', audio: pcmFrames(320) })), /LOCALE_UNSUPPORTED/);
+  await assert.rejects(Array.fromAsync(stt.transcribe({ ...context, locale: 'de-DE', audio: pcmFrames(320) })), /LOCALE_UNSUPPORTED/);
   async function* mp3(): AsyncIterable<AudioFrame> { yield { data: new Uint8Array(4), mimeType: 'audio/mpeg', sampleRateHz: 44100, channels: 2 }; }
   await assert.rejects(Array.fromAsync(stt.transcribe({ ...context, audio: mp3() })), /AUDIO_FORMAT_UNSUPPORTED/);
 });
